@@ -22,9 +22,10 @@ def render_ytm_duration_tab(
 
     max_dur = max(s.analysis.metrics.modified_duration for s in valid_all)
     max_dur_ceil = float(int(max_dur) + 1)
+    default_max_dur = min(12.0, max_dur_ceil)
 
     max_vol = max((s.quote.primary_volume or 0.0) for s in valid_all)
-    max_vol_ceil = max(1_000, int(math.ceil(max_vol / 1_000.0) * 1_000))
+    max_vol_ceil = max(6_000, int(math.ceil(max_vol / 1_000.0) * 1_000))
 
     with st.container(border=True):
         col_sliders, col_opts = st.columns([3.2, 1.2], gap="large")
@@ -33,7 +34,7 @@ def render_ytm_duration_tab(
                 "Liquidez mínima (Vol. medio 5d €)",
                 min_value=0,
                 max_value=max_vol_ceil,
-                value=0,
+                value=6_000,
                 step=500,
                 format="€%d",
                 key="oat_filter_min_vol",
@@ -43,7 +44,7 @@ def render_ytm_duration_tab(
                 "Rango de Duración Modificada",
                 min_value=0.0,
                 max_value=max_dur_ceil,
-                value=(0.0, max_dur_ceil),
+                value=(0.0, default_max_dur),
                 step=0.5,
                 key="oat_filter_duration",
             )
