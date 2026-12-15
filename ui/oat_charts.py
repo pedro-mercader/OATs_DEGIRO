@@ -32,46 +32,12 @@ def _volume_marker_size(volume: float | int | None) -> float:
 
 def _hover_text(s: OatSnapshot) -> str:
     e = s.entry
-    q = s.quote
     m = s.analysis.metrics
-    avg_vol_str = f"€{q.avg_volume_5d:,.0f}/día" if q.avg_volume_5d is not None else "N/D"
-    avg_turn_str = f"€{q.avg_turnover_5d:,.0f}/día" if q.avg_turnover_5d is not None else "N/D"
-    sess_str = (
-        f"{q.active_sessions_5d}/{q.sessions_5d_count} sesiones ({q.trades_5d or 0} cruces)"
-        if q.active_sessions_5d is not None and q.sessions_5d_count
-        else "N/D"
-    )
-    spread_str = (
-        f"{q.spread_bps:.1f} bps" if q.spread_bps is not None else "N/D (mercado cerrado)"
-    )
-    last_trade_str = (
-        q.last_active_trade_date.isoformat()
-        if q.last_active_trade_date is not None
-        else (
-            ">30d sin cruce"
-            if q.sessions_5d_count is not None
-            else (q.market_time.strftime("%Y-%m-%d") if q.market_time else "—")
-        )
-    )
-    days_str = (
-        f"{q.stale_business_days}d háb." if q.stale_business_days is not None else "—"
-    )
-    curve_str = (
-        f"{s.curve_spread_bps:+.1f} bps"
-        if s.curve_spread_bps is not None
-        else ("N/A (OAT€i real)" if e.is_inflation_linked else "N/A")
-    )
-    ytm_label = "YTM Real (OAT€i)" if e.is_inflation_linked else "YTM Anual"
     return (
         f"<b>{e.name}</b> ({e.ticker})<br>"
-        f"{ytm_label}: <b>{m.ytm_annual_pct:.3f}%</b><br>"
+        f"YTM Anual: <b>{m.ytm_annual_pct:.3f}%</b><br>"
         f"Duración Modificada: <b>{m.modified_duration:.2f}</b> (Plazo: {m.years_to_maturity:.1f}a)<br>"
-        f"Spread vs Curva OAT: {curve_str}<br>"
-        f"Cupón: {e.coupon_rate:.2f}% · Convexidad: {m.convexity:.1f}<br>"
-        f"Precio Limpio: {m.clean_price_pct:.2f}% · Sucio: {m.dirty_price_pct:.2f}%<br>"
-        f"Liquidez 5d Euronext: <b>{q.liquidity_tier}</b> (Vol. medio: {avg_vol_str} | Efec.: {avg_turn_str})<br>"
-        f"Actividad 5d: {sess_str} · Horquilla: {spread_str}<br>"
-        f"Frescura: <b>{q.price_freshness}</b> (Últ. cruce: {last_trade_str} · {days_str})"
+        f"Convexidad: {m.convexity:.1f}"
     )
 
 
@@ -120,7 +86,6 @@ def build_ytm_vs_duration_chart(
         items = grouped.get(tier)
         if not items:
             continue
-        symbols = ["diamond" if s.entry.is_inflation_linked else "circle" for s in items]
         fig.add_trace(
             go.Scatter(
                 x=[s.analysis.metrics.modified_duration for s in items],
@@ -131,7 +96,7 @@ def build_ytm_vs_duration_chart(
                 textfont=dict(size=10),
                 name=f"Liquidez {tier}",
                 marker=dict(
-                    symbol=symbols,
+                    symbol="circle",
                     size=[_volume_marker_size(s.quote.primary_volume) for s in items],
                     color=LIQUIDITY_COLORS.get(tier, "#2563EB"),
                     opacity=0.88,
@@ -143,15 +108,12 @@ def build_ytm_vs_duration_chart(
         )
 
     fig.update_layout(
-        title=dict(
-            text="Mapa Rentabilidad vs. Riesgo: YTM (%) frente a Duración Modificada (tamaño = vol. medio 5d Euronext)",
-            font=dict(size=15),
-        ),
-        xaxis_title="Duración Modificada (sensibilidad % aprox. por +100 bps)",
-        yaxis_title="YTM / TIR Anual (%)",
+        xaxis_title="Duración Modificada",
+        yaxis_title="YTM (%)",
         hovermode="closest",
+        dragmode=False,
         legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
-        margin=dict(l=20, r=20, t=80, b=25),
+        margin=dict(l=20, r=20, t=40, b=25),
         height=520,
     )
     fig.update_xaxes(showgrid=True, gridcolor="rgba(148, 163, 184, 0.25)", zeroline=False)

@@ -51,14 +51,6 @@ Este documento recoge las **24 emisiones de OAT** (*Obligations Assimilables du 
 
 ---
 
-### Indexadas a la inflación (`OAT€i`)
-
-| Emisión | Ticker / ISIN | Cupón | Vencimiento | Precio ref. |
-| :--- | :--- | :---: | :---: | :---: |
-| **OATEI 0.60% 25JUL34** | `ETAQA` | 0,60 % | 25/07/2034 | *Sin cotización* |
-
----
-
 ## Notas sobre el listado
 * **Total de emisiones únicas:** 24 (en las capturas se repetían tres filas entre pantallas: `OAT 0.75% 25NOV28`, `OAT 4% 25APR55` y `OAT 4% 25OCT38`).
 * **Mercado:** Los identificadores `ETA...` corresponden a los *tickers* de negociación en **Euronext París**.

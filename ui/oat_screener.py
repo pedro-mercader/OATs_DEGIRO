@@ -28,8 +28,8 @@ def render_ytm_duration_tab(
     max_vol_ceil = max(6_000, int(math.ceil(max_vol / 1_000.0) * 1_000))
 
     with st.container(border=True):
-        col_sliders, col_opts = st.columns([3.2, 1.2], gap="large")
-        with col_sliders:
+        col_vol, col_dur = st.columns(2, gap="large")
+        with col_vol:
             min_vol_5d = st.slider(
                 "Liquidez mínima (Vol. medio 5d €)",
                 min_value=0,
@@ -40,6 +40,7 @@ def render_ytm_duration_tab(
                 key="oat_filter_min_vol",
                 help="Filtra emisiones con un volumen medio diario en las últimas 5 sesiones de Euronext París igual o superior al importe elegido.",
             )
+        with col_dur:
             dur_range = st.slider(
                 "Rango de Duración Modificada",
                 min_value=0.0,
@@ -48,36 +49,11 @@ def render_ytm_duration_tab(
                 step=0.5,
                 key="oat_filter_duration",
             )
-        with col_opts:
-            include_linker = st.checkbox(
-                "Incluir OAT€i (real)",
-                value=False,
-                key="oat_include_linker",
-                help=(
-                    "La emisión OATEI 0.60% 25JUL34 está indexada a la inflación europea: "
-                    "su TIR calculada es una TIR REAL (sin inflación futura), por lo que "
-                    "no es directamente comparable con la TIR nominal del resto de OATs."
-                ),
-            )
-            show_curve = st.checkbox("Mostrar curva OAT", value=True, key="oat_show_curve")
-            show_labels = st.checkbox("Mostrar etiquetas", value=True, key="oat_show_labels")
-            hide_stale = st.checkbox(
-                "Ocultar desfasados (>2d)",
-                value=False,
-                key="oat_hide_stale",
-                help="Excluye emisiones cuyo último cruce en Euronext tiene más de 2 días hábiles de antigüedad.",
-            )
 
     filtered: list[OatSnapshot] = []
     for s in valid_all:
-        if s.entry.is_inflation_linked and not include_linker:
-            continue
-
         vol_5d = s.quote.primary_volume or 0.0
         if min_vol_5d > 0 and vol_5d < float(min_vol_5d):
-            continue
-
-        if hide_stale and s.quote.is_stale:
             continue
 
         d_mod = s.analysis.metrics.modified_duration
@@ -106,19 +82,14 @@ def render_ytm_duration_tab(
     st.plotly_chart(
         build_ytm_vs_duration_chart(
             filtered,
-            show_curve=show_curve,
-            show_labels=show_labels,
+            show_curve=True,
+            show_labels=True,
             curve_reference=valid_all,
             curve_fit=curve_fit,
         ),
         width="stretch",
+        config={"modeBarButtonsToRemove": ["zoom2d", "pan2d"]},
     )
-
-    if include_linker and any(s.entry.is_inflation_linked for s in filtered):
-        st.caption(
-            "Nota sobre **OAT€i (rombo)**: su YTM refleja rentabilidad *real* (antes de la revalorización "
-            "del principal por el IPC de la Eurozona), por lo que aparece por debajo de la curva nominal."
-        )
 
     st.markdown(f"#### Tabla Comparativa de OATs Filtrados ({len(filtered)} emisiones)")
 
@@ -136,10 +107,7 @@ def render_ytm_duration_tab(
         "Vol. Medio 5d (€ nom.)",
         "Sesiones 5d",
         "Cruces 5d",
-        "Últ. Cruce",
     ]
-    if df["Horquilla (bps)"].notna().any():
-        display_cols.insert(-1, "Horquilla (bps)")
 
     view_df = df[display_cols].sort_values(by="Duración Mod.", ascending=True)
 
@@ -152,7 +120,6 @@ def render_ytm_duration_tab(
         "Convexidad": "{:.1f}",
         "Vol. Medio 5d (€ nom.)": "€{:,.0f}",
         "Cruces 5d": "{:.0f}",
-        "Horquilla (bps)": "{:.1f}",
     }
 
     st.dataframe(

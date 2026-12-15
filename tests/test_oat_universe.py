@@ -28,26 +28,18 @@ from core.oat_catalog import (
 )
 
 
-def test_load_degiro_oat_catalog_parses_all_25_entries() -> None:
+def test_load_degiro_oat_catalog_parses_all_24_entries() -> None:
     catalog = load_oat_catalog()
-    assert len(catalog) == 25
+    assert len(catalog) == 24
 
     tickers = {e.ticker for e in catalog}
     assert "ETAPR" in tickers
     assert "ETAHZ" in tickers
     assert "FR001400QMF9" in tickers
     assert "FR001400NEF3" in tickers
-    assert "ETAQA" in tickers
+    assert "ETAQA" not in tickers
 
-    # Exactly one inflation-linked OAT€i
-    linkers = [e for e in catalog if e.is_inflation_linked]
-    assert len(linkers) == 1
-    assert linkers[0].ticker == "ETAQA"
-    assert linkers[0].coupon_rate == pytest.approx(0.60)
-    assert linkers[0].maturity_date == date(2034, 7, 25)
-    assert linkers[0].ref_price is None
-
-    # Check ISIN detection for all 25 entries and Yahoo .PA symbol mapping
+    # Check ISIN detection for all 24 entries and Yahoo .PA symbol mapping
     assert all(e.isin is not None and e.isin.startswith("FR") for e in catalog)
     qmf = next(e for e in catalog if e.ticker == "FR001400QMF9")
     assert qmf.isin == "FR001400QMF9"
@@ -151,35 +143,6 @@ def test_build_quote_from_v7_item_computes_turnover_and_spread() -> None:
 def test_analyze_oat_universe_offline_reference_and_curve_fit() -> None:
     catalog = load_oat_catalog()
     quotes: dict[str, MarketQuote] = {e.ticker: _fallback_reference_quote(e) for e in catalog}
-    # Give ETAQA a synthetic live quote to test linker handling
-    quotes["ETAQA"] = MarketQuote(
-        ticker="ETAQA",
-        symbol="ETAQA.PA",
-        clean_price=87.22,
-        previous_close=87.20,
-        change_pct=0.02,
-        day_high=87.22,
-        day_low=87.22,
-        volume=40_572,
-        turnover_eur=40_572 * 0.8722,
-        avg_volume_5d=12_000.0,
-        avg_turnover_5d=10_466.4,
-        trades_5d=8,
-        active_sessions_5d=4,
-        sessions_5d_count=5,
-        last_active_trade_date=date(2026, 12, 11),
-        bid=None,
-        ask=None,
-        bid_size=None,
-        ask_size=None,
-        spread_bps=None,
-        market_time=datetime(2026, 12, 11, 16, 0, tzinfo=timezone.utc),
-        stale_business_days=0,
-        price_freshness="Actualizado",
-        liquidity_tier="Alta",
-        source=SOURCE_EURONEXT_LIVE,
-        is_live=True,
-    )
 
     snapshots = analyze_oat_universe(
         entries=catalog,
@@ -187,15 +150,9 @@ def test_analyze_oat_universe_offline_reference_and_curve_fit() -> None:
         settlement_date=date(2026, 12, 15),
         face_value=1000.0,
     )
-    assert len(snapshots) == 25
+    assert len(snapshots) == 24
     assert all(s.analysis is not None for s in snapshots)
-
-    # Nominal OATs should have curve_spread_bps; OAT€i should not
-    linker_snap = next(s for s in snapshots if s.entry.ticker == "ETAQA")
-    assert linker_snap.curve_spread_bps is None
-
-    nom_snaps = [s for s in snapshots if not s.entry.is_inflation_linked]
-    assert all(s.curve_spread_bps is not None for s in nom_snaps)
+    assert all(s.curve_spread_bps is not None for s in snapshots)
 
     # Smooth curve fit returns monotonic grid of Modified Duration
     x_grid, y_grid = fit_ytm_vs_duration_curve(snapshots)
@@ -205,7 +162,7 @@ def test_analyze_oat_universe_offline_reference_and_curve_fit() -> None:
 
     # DataFrame export has expected columns
     df = snapshots_to_dataframe(snapshots)
-    assert len(df) == 25
+    assert len(df) == 24
     assert {"Emisión", "Ticker", "YTM (%)", "Duración Mod.", "Vol. Medio 5d (€ nom.)", "Últ. Cruce"}.issubset(
         df.columns
     )

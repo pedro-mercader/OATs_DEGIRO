@@ -42,13 +42,11 @@ def fit_curve_coeffs(
     snapshots: Iterable[OatSnapshot],
 ) -> tuple[Optional[tuple[float, ...]], Optional[float], Optional[float]]:
     """Precompute polynomial coefficients and valid duration bounds across nominal OATs."""
-    nominal = [
-        s for s in snapshots if s.analysis is not None and not s.entry.is_inflation_linked
-    ]
-    if len(nominal) < 3:
+    valid = [s for s in snapshots if s.analysis is not None]
+    if len(valid) < 3:
         return None, None, None
-    durs = np.array([s.analysis.metrics.modified_duration for s in nominal], dtype=np.float64)
-    ytms = np.array([s.analysis.metrics.ytm_annual_pct for s in nominal], dtype=np.float64)
+    durs = np.array([s.analysis.metrics.modified_duration for s in valid], dtype=np.float64)
+    ytms = np.array([s.analysis.metrics.ytm_annual_pct for s in valid], dtype=np.float64)
     poly = _fit_nominal_poly(durs, ytms)
     if poly is None:
         return None, None, None
@@ -82,14 +80,12 @@ def fit_ytm_vs_duration_curve(
     x_max: Optional[float] = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Return smooth (x_mod_duration, y_ytm_pct) arrays fitted across nominal OATs."""
-    nominal = [
-        s for s in snapshots if s.analysis is not None and not s.entry.is_inflation_linked
-    ]
-    if len(nominal) < 3:
+    valid = [s for s in snapshots if s.analysis is not None]
+    if len(valid) < 3:
         return np.array([]), np.array([])
 
-    durs = np.array([s.analysis.metrics.modified_duration for s in nominal], dtype=np.float64)
-    ytms = np.array([s.analysis.metrics.ytm_annual_pct for s in nominal], dtype=np.float64)
+    durs = np.array([s.analysis.metrics.modified_duration for s in valid], dtype=np.float64)
+    ytms = np.array([s.analysis.metrics.ytm_annual_pct for s in valid], dtype=np.float64)
     poly = _fit_nominal_poly(durs, ytms)
     if poly is None:
         return np.array([]), np.array([])
@@ -138,8 +134,8 @@ def analyze_oat_universe(
 
     nom_durs: list[float] = []
     nom_ytms: list[float] = []
-    for entry, _, analysis in raw_items:
-        if analysis is not None and not entry.is_inflation_linked:
+    for _, _, analysis in raw_items:
+        if analysis is not None:
             nom_durs.append(analysis.metrics.modified_duration)
             nom_ytms.append(analysis.metrics.ytm_annual_pct)
 
@@ -151,7 +147,7 @@ def analyze_oat_universe(
     snapshots: list[OatSnapshot] = []
     for entry, quote, analysis in raw_items:
         curve_spread_bps: Optional[float] = None
-        if analysis is not None and poly is not None and not entry.is_inflation_linked:
+        if analysis is not None and poly is not None:
             m = analysis.metrics
             expected_ytm = float(poly(m.modified_duration))
             curve_spread_bps = (m.ytm_annual_pct - expected_ytm) * 100.0

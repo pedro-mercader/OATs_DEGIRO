@@ -22,7 +22,7 @@ _ROW_RE = re.compile(
 
 _ISIN_RE = re.compile(r"^[A-Z]{2}[A-Z0-9]{10}$")
 
-# Official Euronext Paris (XPAR) ISINs for the 25 OATs in listado_de_oat_disponibles_en_degiro.md
+# Official Euronext Paris (XPAR) ISINs for the 24 OATs in listado_de_oat_disponibles_en_degiro.md
 KNOWN_TICKER_TO_ISIN: dict[str, str] = {
     "ETAPR": "FR001400AIN5",
     "ETANH": "FR0013286192",
@@ -48,7 +48,6 @@ KNOWN_TICKER_TO_ISIN: dict[str, str] = {
     "ETAGI": "FR0010171975",
     "ETALD": "FR0010870956",
     "ETAMU": "FR0013154028",
-    "ETAQA": "FR001400JI88",
 }
 
 _MONTHS_ES = {
@@ -68,15 +67,13 @@ class OatCatalogEntry:
     coupon_rate: float
     maturity_date: date
     ref_price: Optional[float]
-    is_inflation_linked: bool
 
     @property
     def short_label(self) -> str:
         """Short label for scatter plot annotations (e.g. '4.50% Abr41')."""
-        prefix = "OAT€i " if self.is_inflation_linked else ""
         mon = _MONTHS_ES[self.maturity_date.month]
         yr = self.maturity_date.year % 100
-        return f"{prefix}{self.coupon_rate:.2f}% {mon}{yr:02d}"
+        return f"{self.coupon_rate:.2f}% {mon}{yr:02d}"
 
     def to_bond_spec(
         self,
@@ -133,15 +130,9 @@ def load_oat_catalog(path: Path | str = DEFAULT_CATALOG_PATH) -> list[OatCatalog
     text = catalog_path.read_text(encoding="utf-8")
     entries: list[OatCatalogEntry] = []
     seen_tickers: set[str] = set()
-    in_linker_section = False
 
     for raw_line in text.splitlines():
         line = raw_line.strip()
-        if line.startswith("### "):
-            heading_upper = line[4:].upper()
-            in_linker_section = "INDEXAD" in heading_upper or "OAT€I" in heading_upper
-            continue
-
         match = _ROW_RE.match(line)
         if not match:
             continue
@@ -159,7 +150,6 @@ def load_oat_catalog(path: Path | str = DEFAULT_CATALOG_PATH) -> list[OatCatalog
         maturity = datetime.strptime(match.group("maturity"), "%d/%m/%Y").date()
         ref_price = _parse_spanish_float(match.group("price"))
         isin = ticker if _ISIN_RE.match(ticker) else KNOWN_TICKER_TO_ISIN.get(ticker)
-        is_linker = in_linker_section or "OATEI" in name.upper()
 
         entries.append(
             OatCatalogEntry(
@@ -170,9 +160,8 @@ def load_oat_catalog(path: Path | str = DEFAULT_CATALOG_PATH) -> list[OatCatalog
                 coupon_rate=coupon,
                 maturity_date=maturity,
                 ref_price=ref_price,
-                is_inflation_linked=is_linker,
             )
         )
 
-    entries.sort(key=lambda e: (e.is_inflation_linked, e.maturity_date, e.coupon_rate))
+    entries.sort(key=lambda e: (e.maturity_date, e.coupon_rate))
     return entries
