@@ -465,8 +465,20 @@ def _build_quote_from_v7_item(ticker: str, item: dict) -> MarketQuote:
 
 def _merge_euronext_5d(quote: MarketQuote, hist: EuronextHistory5D) -> MarketQuote:
     """Enrich a MarketQuote with official 5-session Euronext Paris volume & trade recency."""
-    clean_price = quote.clean_price if (quote.clean_price and quote.clean_price > 0) else hist.last_close
+    if quote.is_live and quote.clean_price and quote.clean_price > 0:
+        clean_price = quote.clean_price
+    elif hist.last_close is not None and hist.last_close > 0:
+        clean_price = hist.last_close
+    else:
+        clean_price = quote.clean_price
+
     is_live = quote.is_live or (hist.last_close is not None and hist.last_close > 0)
+
+    market_time = quote.market_time
+    if market_time is None:
+        ref_d = hist.latest_row_date or hist.last_active_trade_date
+        if ref_d is not None:
+            market_time = datetime(ref_d.year, ref_d.month, ref_d.day, tzinfo=_PARIS_TZ)
 
     # Prefer true last active trade date (volume > 0) for staleness when available
     exceeded_lookback = False
@@ -501,6 +513,7 @@ def _merge_euronext_5d(quote: MarketQuote, hist: EuronextHistory5D) -> MarketQuo
         active_sessions_5d=hist.active_sessions_5d,
         sessions_5d_count=hist.sessions_count,
         last_active_trade_date=hist.last_active_trade_date,
+        market_time=market_time,
         stale_business_days=stale_days,
         price_freshness=freshness,
         liquidity_tier=tier,
@@ -671,22 +684,14 @@ def fetch_euronext_oat_quotes(
     entries: Iterable[OatCatalogEntry],
     timeout: float = 10.0,
 ) -> dict[str, MarketQuote]:
-    """Fetch Yahoo `.PA` quotes and Euronext 5-session CSVs concurrently with graceful fallback."""
+    """Fetch official Euronext Paris 5-session CSVs concurrently with offline MD fallback."""
     entry_list = list(entries)
+    hist_map = _fetch_euronext_5d_batch(entry_list, timeout=timeout)
 
-    # Run independent Yahoo batch and Euronext 5-session CSV batch concurrently
-    with ThreadPoolExecutor(max_workers=2) as top_pool:
-        yahoo_fut = top_pool.submit(_fetch_yahoo_quotes, entry_list, timeout)
-        hist_fut = top_pool.submit(_fetch_euronext_5d_batch, entry_list, timeout)
-        quotes = yahoo_fut.result()
-        hist_map = hist_fut.result()
-
+    quotes: dict[str, MarketQuote] = {}
     for entry in entry_list:
-        if entry.ticker not in quotes:
-            quotes[entry.ticker] = _fallback_reference_quote(entry)
-
-    for ticker, hist in hist_map.items():
-        if ticker in quotes:
-            quotes[ticker] = _merge_euronext_5d(quotes[ticker], hist)
+        base_quote = _fallback_reference_quote(entry)
+        hist = hist_map.get(entry.ticker)
+        quotes[entry.ticker] = _merge_euronext_5d(base_quote, hist) if hist is not None else base_quote
 
     return quotes

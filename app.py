@@ -79,11 +79,15 @@ def main() -> None:
 
     live_count = sum(1 for q in quotes.values() if q.is_live)
     latest_times = [q.market_time for q in quotes.values() if q.market_time is not None]
-    latest_str = (
-        max(latest_times).strftime("%Y-%m-%d %H:%M CET")
-        if latest_times
-        else "Modo referencia offline (MD)"
-    )
+    if latest_times:
+        latest_dt = max(latest_times)
+        latest_str = (
+            latest_dt.strftime("%Y-%m-%d %H:%M CET")
+            if (latest_dt.hour or latest_dt.minute)
+            else latest_dt.strftime("%Y-%m-%d (cierre Euronext)")
+        )
+    else:
+        latest_str = "Modo referencia offline (MD)"
 
     col_title, col_refresh = st.columns([6, 1.2])
     with col_title:

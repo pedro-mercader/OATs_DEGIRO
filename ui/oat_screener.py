@@ -10,6 +10,7 @@ from core.oat_analyzer import OatSnapshot, snapshots_to_dataframe
 from ui.oat_charts import build_ytm_vs_duration_chart
 
 
+@st.fragment
 def render_ytm_duration_tab(
     snapshots: list[OatSnapshot],
     curve_fit: tuple[tuple[float, ...] | None, float | None, float | None] | None = None,

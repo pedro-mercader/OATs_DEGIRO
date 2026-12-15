@@ -1,7 +1,7 @@
 """Quantitative fixed-income bond pricing, yield, and duration/convexity engine.
 
-All calculations use explicit numpy vectorization and scipy.optimize.brentq
-with no opaque black-box pricing libraries.
+All calculations use explicit numpy vectorization and analytical Newton-Raphson
+with a guaranteed-convergence bisection fallback (no opaque black-box libraries).
 """
 
 from __future__ import annotations
@@ -10,7 +10,6 @@ from dataclasses import dataclass
 from datetime import date
 
 import numpy as np
-from scipy.optimize import brentq
 
 from core.day_count import (
     accrued_period_metrics,
@@ -187,7 +186,7 @@ def solve_yield_brentq(
     """Solve annualized yield (decimal) equating PV(cash_flows) to target_dirty_price.
 
     Uses analytical Newton-Raphson (typically 3-4 iterations to 1e-12 accuracy) with
-    a guaranteed-convergence `scipy.optimize.brentq` fallback.
+    a guaranteed-convergence pure-Python bisection fallback.
     """
     if target_dirty_price <= 0.0:
         raise ValueError("Target dirty price must be strictly positive.")
@@ -217,7 +216,7 @@ def solve_yield_brentq(
             break
         y = y_next
 
-    # Guaranteed fallback: bracketed Brent's method
+    # Guaranteed fallback: bracketed bisection (PV is strictly decreasing in yield)
     def objective(val: float) -> float:
         return price_from_yield(cash_flows, n_periods, val, compounding_freq) - target_dirty_price
 
@@ -238,8 +237,18 @@ def solve_yield_brentq(
                 "Could not bracket yield solution on the upper bound (>100,000% yield)."
             )
 
-    root = brentq(objective, low, high, xtol=1e-12, rtol=1e-12, maxiter=200)
-    return float(root)
+    price_tol = 1e-12 * max(1.0, target_dirty_price)
+    for _ in range(100):
+        mid = 0.5 * (low + high)
+        f_mid = objective(mid)
+        if abs(f_mid) <= price_tol or (high - low) <= 1e-12 * max(1.0, abs(mid)):
+            return float(mid)
+        if f_mid > 0.0:
+            low = mid
+        else:
+            high = mid
+
+    return float(0.5 * (low + high))
 
 
 def _classify_quote_status(clean_price_pct: float, tol: float = 1e-6) -> QuoteStatus:

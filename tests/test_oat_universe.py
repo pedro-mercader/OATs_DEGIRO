@@ -7,11 +7,13 @@ from datetime import date, datetime, timezone
 import pytest
 
 from core.market_data import (
+    EuronextHistory5D,
     MarketQuote,
     SOURCE_EURONEXT_LIVE,
     SOURCE_REFERENCE_MD,
     _build_quote_from_v7_item,
     _fallback_reference_quote,
+    _merge_euronext_5d,
     _parse_euronext_history_csv,
     business_days_since_trade,
     classify_liquidity,
@@ -167,3 +169,29 @@ def test_analyze_oat_universe_offline_reference_and_curve_fit() -> None:
         df.columns
     )
     assert quotes["ETAPR"].source == SOURCE_REFERENCE_MD
+
+
+def test_merge_euronext_5d_prefers_live_close_over_offline_reference() -> None:
+    catalog = load_oat_catalog()
+    entry = next(e for e in catalog if e.ticker == "ETAHZ")
+    base = _fallback_reference_quote(entry)
+    assert base.is_live is False
+    assert base.clean_price == pytest.approx(entry.ref_price)
+
+    hist = EuronextHistory5D(
+        avg_volume_5d=27_768.0,
+        avg_turnover_5d=27_154.0,
+        trades_5d=13,
+        active_sessions_5d=4,
+        sessions_count=5,
+        last_close=98.12,
+        last_active_trade_date=date(2026, 12, 15),
+        latest_row_date=date(2026, 12, 15),
+    )
+    merged = _merge_euronext_5d(base, hist)
+    assert merged.is_live is True
+    assert merged.source == SOURCE_EURONEXT_LIVE
+    assert merged.clean_price == pytest.approx(98.12)
+    assert merged.market_time is not None
+    assert merged.market_time.date() == date(2026, 12, 15)
+    assert merged.liquidity_tier == "Alta"
