@@ -131,6 +131,21 @@ def render_ytm_duration_tab(
         config={"modeBarButtonsToRemove": ["zoom2d", "pan2d"]},
     )
 
+    poly_deg = (
+        len(curve_fit[0]) - 1
+        if (curve_fit is not None and curve_fit[0])
+        else (3 if len(valid_all) >= 7 else 2)
+    )
+    st.caption(
+        f"**Curva discontinua:** ajuste polinómico de grado {poly_deg} sobre todo el universo de "
+        f"**{len(valid_all)} OATs** (no varía con los filtros) · "
+        "**Liquidez (Euronext París, 5 sesiones):** "
+        "🟢 Alta (≥ €10,000/d y ≥ 3/5 ses.) · "
+        "🟠 Media (≥ €2,000/d y ≥ 1/5 ses.) · "
+        "🔴 Baja (< €2,000/d) · "
+        "Tamaño de burbuja = volumen medio diario 5d."
+    )
+
     st.markdown(f"#### Tabla Comparativa de OATs Filtrados ({len(filtered)} emisiones)")
 
     df = snapshots_to_dataframe(filtered)

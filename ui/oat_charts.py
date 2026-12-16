@@ -33,12 +33,99 @@ def _volume_marker_size(volume: float | int | None) -> float:
 def _hover_text(s: OatSnapshot) -> str:
     e = s.entry
     m = s.analysis.metrics
-    return (
-        f"<b>{e.name}</b> ({e.ticker})<br>"
-        f"YTM Anual: <b>{m.ytm_annual_pct:.3f}%</b><br>"
-        f"Duración Modificada: <b>{m.modified_duration:.2f}</b> (Plazo: {m.years_to_maturity:.1f}a)<br>"
-        f"Convexidad: {m.convexity:.1f}"
-    )
+    q = s.quote
+    lines = [
+        f"<b>{e.name}</b> ({e.ticker})",
+        f"YTM Anual: <b>{m.ytm_annual_pct:.3f}%</b>",
+        f"Duración Modificada: <b>{m.modified_duration:.2f}</b> (Plazo: {m.years_to_maturity:.1f}a)",
+        f"Precio Limpio: {m.clean_price_pct:.2f}% · Sucio: {m.dirty_price_pct:.2f}%",
+        f"Convexidad: {m.convexity:.1f}",
+    ]
+    if s.curve_spread_bps is not None:
+        lines.append(f"Spread vs. Curva: <b>{s.curve_spread_bps:+.1f} bps</b>")
+    vol_str = f"€{q.primary_volume:,.0f}/d" if q.primary_volume is not None else "—"
+    if q.active_sessions_5d is not None and q.sessions_5d_count:
+        ses_str = f" ({q.active_sessions_5d}/{q.sessions_5d_count} ses.)"
+    else:
+        ses_str = ""
+    lines.append(f"Liquidez: <b>{q.liquidity_tier}</b> · Vol. 5d: {vol_str}{ses_str}")
+    return "<br>".join(lines)
+
+
+def _build_label_annotations(valid: list[OatSnapshot]) -> list[dict]:
+    """Place callout labels away from the fitted curve and stagger nearby points to avoid overlaps."""
+    if not valid:
+        return []
+
+    ordered = sorted(valid, key=lambda s: s.analysis.metrics.modified_duration)
+    xs = [s.analysis.metrics.modified_duration for s in ordered]
+    ys = [s.analysis.metrics.ytm_annual_pct for s in ordered]
+    x_min, x_max = min(xs), max(xs)
+    y_min, y_max = min(ys), max(ys)
+    x_span = (x_max - x_min) or 1.0
+    y_span = (y_max - y_min) or 1.0
+
+    # Approximate plot canvas in pixels for collision detection
+    plot_w, plot_h = 820.0, 380.0
+    box_w, box_h = 74.0, 18.0
+    placed: list[tuple[float, float]] = []
+    annotations: list[dict] = []
+
+    for s in ordered:
+        x = s.analysis.metrics.modified_duration
+        y = s.analysis.metrics.ytm_annual_pct
+        radius = _volume_marker_size(s.quote.primary_volume) / 2.0
+        base_dist = int(round(radius + 20))
+
+        # Place below the marker if the bond sits below the curve (away from the dashed line), else above
+        direction = 1 if (s.curve_spread_bps is not None and s.curve_spread_bps < 0.0) else -1
+
+        px_x = ((x - x_min) / x_span) * plot_w
+        px_y = ((y_max - y) / y_span) * plot_h
+
+        candidates: list[tuple[int, int]] = [
+            (0, direction * base_dist),
+            (0, -direction * base_dist),
+            (0, direction * (base_dist + 22)),
+            (-30, direction * (base_dist + 10)),
+            (30, direction * (base_dist + 10)),
+            (0, -direction * (base_dist + 22)),
+            (-34, -direction * (base_dist + 10)),
+            (34, -direction * (base_dist + 10)),
+        ]
+
+        chosen_ax, chosen_ay = candidates[0]
+        best_min_dist = -1.0
+        for cand_ax, cand_ay in candidates:
+            cx = px_x + cand_ax
+            cy = px_y + cand_ay
+            collides = any(abs(cx - ox) < box_w and abs(cy - oy) < box_h for ox, oy in placed)
+            if not collides:
+                chosen_ax, chosen_ay = cand_ax, cand_ay
+                break
+            min_dist = min(math.hypot(cx - ox, cy - oy) for ox, oy in placed)
+            if min_dist > best_min_dist:
+                best_min_dist = min_dist
+                chosen_ax, chosen_ay = cand_ax, cand_ay
+
+        placed.append((px_x + chosen_ax, px_y + chosen_ay))
+        annotations.append(
+            dict(
+                x=x,
+                y=y,
+                text=s.entry.short_label,
+                showarrow=True,
+                arrowhead=0,
+                arrowwidth=1,
+                arrowcolor="rgba(148, 163, 184, 0.55)",
+                ax=chosen_ax,
+                ay=chosen_ay,
+                standoff=int(round(radius + 2)),
+                font=dict(size=10.5),
+            )
+        )
+
+    return annotations
 
 
 def build_ytm_vs_duration_chart(
@@ -50,6 +137,7 @@ def build_ytm_vs_duration_chart(
 ) -> go.Figure:
     """Plot YTM (%) vs. Modified Duration colored by liquidity with bubble size = 5d avg volume."""
     valid = [s for s in snapshots if s.analysis is not None]
+    ref_list = [s for s in curve_reference if s.analysis is not None] if curve_reference is not None else valid
     fig = go.Figure()
 
     if show_curve and valid:
@@ -59,22 +147,30 @@ def build_ytm_vs_duration_chart(
             x_curve, y_curve = evaluate_curve_from_coeffs(
                 coeffs, d_min, d_max, x_min=min(durs_visible), x_max=max(durs_visible)
             )
+            poly_deg = (len(coeffs) - 1) if coeffs else (3 if len(ref_list) >= 7 else 2)
         else:
-            ref = list(curve_reference) if curve_reference is not None else valid
             x_curve, y_curve = fit_ytm_vs_duration_curve(
-                ref,
+                ref_list,
                 x_min=min(durs_visible),
                 x_max=max(durs_visible),
             )
+            poly_deg = 3 if len(ref_list) >= 7 else 2
+
         if len(x_curve) > 0:
+            n_ref = len(ref_list)
             fig.add_trace(
                 go.Scatter(
                     x=x_curve,
                     y=y_curve,
                     mode="lines",
-                    name="Curva OAT Nominal (ajuste)",
+                    name="Curva OAT",
                     line=dict(color="rgba(148, 163, 184, 0.7)", width=2, dash="dash"),
-                    hovertemplate="Duración Mod.: %{x:.2f}<br>YTM Curva: %{y:.2f}%<extra></extra>",
+                    hovertemplate=(
+                        f"<b>Curva OAT Nominal</b><br>"
+                        f"Ajuste polinómico (grado {poly_deg}) sobre {n_ref} OATs<br>"
+                        f"Duración Mod.: %{{x:.2f}}<br>"
+                        f"YTM Curva: %{{y:.3f}}%<extra></extra>"
+                    ),
                 )
             )
 
@@ -90,10 +186,7 @@ def build_ytm_vs_duration_chart(
             go.Scatter(
                 x=[s.analysis.metrics.modified_duration for s in items],
                 y=[s.analysis.metrics.ytm_annual_pct for s in items],
-                mode="markers+text" if show_labels else "markers",
-                text=[s.entry.short_label for s in items] if show_labels else None,
-                textposition="top center",
-                textfont=dict(size=10),
+                mode="markers",
                 name=f"Liquidez {tier}",
                 marker=dict(
                     symbol="circle",
@@ -107,14 +200,17 @@ def build_ytm_vs_duration_chart(
             )
         )
 
+    annotations = _build_label_annotations(valid) if show_labels else []
+
     fig.update_layout(
         xaxis_title="Duración Modificada",
         yaxis_title="YTM (%)",
         hovermode="closest",
         dragmode=False,
+        annotations=annotations,
         legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
-        margin=dict(l=20, r=20, t=40, b=25),
-        height=520,
+        margin=dict(l=20, r=20, t=55, b=35),
+        height=540,
     )
     fig.update_xaxes(showgrid=True, gridcolor="rgba(148, 163, 184, 0.25)", zeroline=False)
     fig.update_yaxes(
