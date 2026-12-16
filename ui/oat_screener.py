@@ -9,6 +9,42 @@ import streamlit as st
 from core.oat_analyzer import OatSnapshot, snapshots_to_dataframe
 from ui.oat_charts import build_ytm_vs_duration_chart
 
+_DEFAULT_MIN_VOL = 6_000
+_VOLUME_SLIDER_STEPS: tuple[int, ...] = (
+    0,
+    500,
+    1_000,
+    2_000,
+    3_000,
+    4_000,
+    5_000,
+    6_000,
+    8_000,
+    10_000,
+    15_000,
+    20_000,
+    30_000,
+    50_000,
+    75_000,
+    100_000,
+    150_000,
+    200_000,
+    300_000,
+    500_000,
+)
+
+
+def _build_volume_slider_options(max_vol: float) -> list[int]:
+    """Build non-linear EUR volume stops up to the universe maximum (at least €6,000)."""
+    target_max = max(float(_DEFAULT_MIN_VOL), max_vol)
+    options = [step for step in _VOLUME_SLIDER_STEPS if step < target_max]
+    next_step = next((step for step in _VOLUME_SLIDER_STEPS if step >= target_max), None)
+    if next_step is not None:
+        options.append(next_step)
+    else:
+        options.append(int(math.ceil(target_max / 100_000.0) * 100_000))
+    return options
+
 
 @st.fragment
 def render_ytm_duration_tab(
@@ -26,18 +62,21 @@ def render_ytm_duration_tab(
     default_max_dur = min(12.0, max_dur_ceil)
 
     max_vol = max((s.quote.primary_volume or 0.0) for s in valid_all)
-    max_vol_ceil = max(6_000, int(math.ceil(max_vol / 1_000.0) * 1_000))
+    vol_options = _build_volume_slider_options(max_vol)
+
+    if "oat_filter_min_vol" not in st.session_state:
+        st.session_state["oat_filter_min_vol"] = _DEFAULT_MIN_VOL
+    elif st.session_state["oat_filter_min_vol"] not in vol_options:
+        current = st.session_state["oat_filter_min_vol"]
+        st.session_state["oat_filter_min_vol"] = min(vol_options, key=lambda v: abs(v - current))
 
     with st.container(border=True):
         col_vol, col_dur = st.columns(2, gap="large")
         with col_vol:
-            min_vol_5d = st.slider(
+            min_vol_5d = st.select_slider(
                 "Liquidez mínima (Vol. medio 5d €)",
-                min_value=0,
-                max_value=max_vol_ceil,
-                value=6_000,
-                step=500,
-                format="€%d",
+                options=vol_options,
+                format_func=lambda v: f"€{v:,}",
                 key="oat_filter_min_vol",
                 help="Filtra emisiones con un volumen medio diario en las últimas 5 sesiones de Euronext París igual o superior al importe elegido.",
             )
@@ -98,8 +137,6 @@ def render_ytm_duration_tab(
     display_cols = [
         "Emisión",
         "Ticker",
-        "Cupón (%)",
-        "Vencimiento",
         "Precio Limpio (%)",
         "Precio Sucio (%)",
         "YTM (%)",
@@ -113,7 +150,6 @@ def render_ytm_duration_tab(
     view_df = df[display_cols].sort_values(by="Duración Mod.", ascending=True)
 
     fmt: dict[str, str] = {
-        "Cupón (%)": "{:.2f}%",
         "Precio Limpio (%)": "{:.2f}%",
         "Precio Sucio (%)": "{:.2f}%",
         "YTM (%)": "{:.3f}%",

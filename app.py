@@ -99,7 +99,6 @@ def main() -> None:
             st.rerun()
 
     st.caption(
-        f"**{len(catalog)} emisiones OAT** cargadas desde `listado_de_oat_disponibles_en_degiro.md` · "
         f"Cotizaciones Euronext París: **{live_count}/{len(catalog)}** · "
         f"Última actualización de mercado: **{latest_str}** · "
         f"Liquidación T+2: **{settlement_date.isoformat()}**"
