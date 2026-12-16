@@ -7,7 +7,7 @@ from datetime import date
 import streamlit as st
 
 from core.market_data import MarketQuote, fetch_euronext_oat_quotes
-from core.oat_analyzer import OatSnapshot, analyze_oat_universe, fit_curve_coeffs
+from core.oat_analyzer import CurveFit, OatSnapshot, analyze_oat_universe
 from core.oat_catalog import (
     DEFAULT_CATALOG_PATH,
     OatCatalogEntry,
@@ -48,18 +48,17 @@ def _load_cached_universe(
     list[OatCatalogEntry],
     dict[str, MarketQuote],
     list[OatSnapshot],
-    tuple[tuple[float, ...] | None, float | None, float | None],
+    CurveFit,
 ]:
     """Fetch Euronext quotes + analyze all OATs + fit curve once per 5 minutes."""
     catalog = _load_cached_catalog(mtime_ns)
     quotes = fetch_euronext_oat_quotes(catalog)
     settlement_date = date.fromisoformat(settlement_iso)
-    snapshots = analyze_oat_universe(
+    snapshots, curve_fit = analyze_oat_universe(
         entries=catalog,
         quotes=quotes,
         settlement_date=settlement_date,
     )
-    curve_fit = fit_curve_coeffs(snapshots)
     return catalog, quotes, snapshots, curve_fit
 
 

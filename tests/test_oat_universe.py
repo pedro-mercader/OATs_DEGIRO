@@ -11,17 +11,16 @@ from core.market_data import (
     MarketQuote,
     SOURCE_EURONEXT_LIVE,
     SOURCE_REFERENCE_MD,
-    _build_quote_from_v7_item,
     _fallback_reference_quote,
     _merge_euronext_5d,
     _parse_euronext_history_csv,
-    business_days_since_trade,
+    business_days_since_date,
     classify_liquidity,
     classify_price_freshness,
 )
 from core.oat_analyzer import (
     analyze_oat_universe,
-    fit_ytm_vs_duration_curve,
+    evaluate_curve_from_coeffs,
     snapshots_to_dataframe,
 )
 from core.oat_catalog import (
@@ -41,34 +40,25 @@ def test_load_degiro_oat_catalog_parses_all_24_entries() -> None:
     assert "FR001400NEF3" in tickers
     assert "ETAQA" not in tickers
 
-    # Check ISIN detection for all 24 entries and Yahoo .PA symbol mapping
     assert all(e.isin is not None and e.isin.startswith("FR") for e in catalog)
     qmf = next(e for e in catalog if e.ticker == "FR001400QMF9")
     assert qmf.isin == "FR001400QMF9"
-    assert qmf.yahoo_symbol == "FR001400QMF9.PA"
     assert qmf.ref_price == pytest.approx(91.73)
 
 
 def test_default_euronext_settlement_date_skips_weekends() -> None:
-    # Friday 2026-12-11 -> T+2 business days = Tuesday 2026-12-15
     assert default_euronext_settlement_date(date(2026, 12, 11)) == date(2026, 12, 15)
-    # Sunday 2026-12-13 -> T+2 business days = Tuesday 2026-12-15
     assert default_euronext_settlement_date(date(2026, 12, 13)) == date(2026, 12, 15)
-    # Monday 2026-12-14 -> T+2 business days = Wednesday 2026-12-16
     assert default_euronext_settlement_date(date(2026, 12, 14)) == date(2026, 12, 16)
 
 
 def test_classify_liquidity_tiers() -> None:
     assert classify_liquidity(None) == "Sin datos"
-    assert classify_liquidity(0) == "Sin datos"
-    assert classify_liquidity(500, 450.0) == "Baja"
-    assert classify_liquidity(5_000, 4_200.0) == "Media"
-    assert classify_liquidity(25_000, 22_000.0) == "Alta"
-    # 5-session classification
-    assert classify_liquidity(None, avg_volume_5d=21_716.0, active_sessions_5d=4) == "Alta"
-    assert classify_liquidity(None, avg_volume_5d=20_800.0, active_sessions_5d=1) == "Media"
-    assert classify_liquidity(None, avg_volume_5d=5_424.0, active_sessions_5d=2) == "Media"
-    assert classify_liquidity(None, avg_volume_5d=0.0, active_sessions_5d=0) == "Baja"
+    assert classify_liquidity(21_716.0, active_sessions_5d=4) == "Alta"
+    assert classify_liquidity(20_800.0, active_sessions_5d=1) == "Media"
+    assert classify_liquidity(5_424.0, active_sessions_5d=2) == "Media"
+    assert classify_liquidity(500.0, active_sessions_5d=2) == "Baja"
+    assert classify_liquidity(0.0, active_sessions_5d=0) == "Baja"
 
 
 def test_parse_euronext_history_csv_computes_5d_metrics_and_true_last_trade() -> None:
@@ -96,78 +86,57 @@ def test_parse_euronext_history_csv_computes_5d_metrics_and_true_last_trade() ->
 
 
 def test_price_freshness_business_days_and_classification() -> None:
-    # Sunday 2026-12-13 checking Friday 2026-12-11 trade -> 0 business days (Actualizado)
     sunday = datetime(2026, 12, 13, 17, 0, tzinfo=timezone.utc)
-    friday_trade = datetime(2026, 12, 11, 15, 30, tzinfo=timezone.utc)
-    assert business_days_since_trade(friday_trade, now=sunday) == 0
+    assert business_days_since_date(date(2026, 12, 11), now=sunday) == 0
     assert classify_price_freshness(0, is_live=True) == "Actualizado"
 
-    # Wednesday 2026-12-09 trade checked on Sunday -> 2 business days (Thu, Fri) -> Reciente (2d)
-    wed_trade = datetime(2026, 12, 9, 15, 0, tzinfo=timezone.utc)
-    assert business_days_since_trade(wed_trade, now=sunday) == 2
+    assert business_days_since_date(date(2026, 12, 9), now=sunday) == 2
     assert classify_price_freshness(2, is_live=True) == "Reciente (2d)"
 
-    # Monday 2026-12-07 trade checked on Friday 2026-12-11 -> 4 business days -> Desfasado (4d)
     friday_now = datetime(2026, 12, 11, 16, 0, tzinfo=timezone.utc)
-    mon_trade = datetime(2026, 12, 7, 11, 0, tzinfo=timezone.utc)
-    assert business_days_since_trade(mon_trade, now=friday_now) == 4
+    assert business_days_since_date(date(2026, 12, 7), now=friday_now) == 4
     assert classify_price_freshness(4, is_live=True) == "Desfasado (4d)"
     assert classify_price_freshness(20, is_live=True, exceeded_lookback=True) == "Desfasado (>20d)"
 
-    # Offline reference fallback
     assert classify_price_freshness(None, is_live=False, has_price=True) == "Referencia (MD)"
     assert classify_price_freshness(None, is_live=False, has_price=False) == "Sin datos"
-
-
-def test_build_quote_from_v7_item_computes_turnover_and_spread() -> None:
-    item = {
-        "symbol": "ETAHZ.PA",
-        "regularMarketPrice": 97.45,
-        "regularMarketPreviousClose": 97.44,
-        "regularMarketVolume": 18_000,
-        "bid": 97.40,
-        "ask": 97.50,
-        "bidSize": 5000,
-        "askSize": 5000,
-        "regularMarketTime": 1796976014,
-    }
-    q = _build_quote_from_v7_item("ETAHZ", item)
-    assert q.is_live is True
-    assert q.source == SOURCE_EURONEXT_LIVE
-    assert q.clean_price == pytest.approx(97.45)
-    assert q.volume == 18_000
-    assert q.turnover_eur == pytest.approx(18_000 * 0.9745)
-    assert q.liquidity_tier == "Alta"
-    assert q.spread_bps == pytest.approx(((97.50 - 97.40) / 97.45) * 10_000.0, rel=1e-6)
-    assert q.market_time is not None
 
 
 def test_analyze_oat_universe_offline_reference_and_curve_fit() -> None:
     catalog = load_oat_catalog()
     quotes: dict[str, MarketQuote] = {e.ticker: _fallback_reference_quote(e) for e in catalog}
 
-    snapshots = analyze_oat_universe(
+    snapshots, curve_fit = analyze_oat_universe(
         entries=catalog,
         quotes=quotes,
         settlement_date=date(2026, 12, 15),
         face_value=1000.0,
     )
     assert len(snapshots) == 24
-    assert all(s.analysis is not None for s in snapshots)
+    assert all(s.metrics is not None for s in snapshots)
     assert all(s.curve_spread_bps is not None for s in snapshots)
+    assert curve_fit[0] is not None and len(curve_fit[0]) == 4  # degree 3 polynomial
 
-    # Smooth curve fit returns monotonic grid of Modified Duration
-    x_grid, y_grid = fit_ytm_vs_duration_curve(snapshots)
+    durs = [s.metrics.modified_duration for s in snapshots if s.metrics is not None]
+    x_grid, y_grid = evaluate_curve_from_coeffs(curve_fit, min(durs), max(durs))
     assert len(x_grid) == 80
     assert len(y_grid) == 80
     assert x_grid[0] < x_grid[-1]
 
-    # DataFrame export has expected columns
     df = snapshots_to_dataframe(snapshots)
     assert len(df) == 24
-    assert {"Emisión", "Ticker", "YTM (%)", "Duración Mod.", "Vol. Medio 5d (€ nom.)", "Últ. Cruce"}.issubset(
-        df.columns
-    )
+    assert list(df.columns) == [
+        "Emisión",
+        "Ticker",
+        "Precio Limpio (%)",
+        "Precio Sucio (%)",
+        "YTM (%)",
+        "Duración Mod.",
+        "Convexidad",
+        "Vol. Medio 5d (€ nom.)",
+        "Sesiones 5d",
+        "Cruces 5d",
+    ]
     assert quotes["ETAPR"].source == SOURCE_REFERENCE_MD
 
 

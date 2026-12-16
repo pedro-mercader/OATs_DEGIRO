@@ -8,7 +8,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Optional
 
-from core.models import BondSpec, DayCountConvention, PriceInputMode
+from core.models import BondSpec
 
 DEFAULT_CATALOG_PATH = Path(__file__).resolve().parent.parent / "listado_de_oat_disponibles_en_degiro.md"
 
@@ -63,7 +63,6 @@ class OatCatalogEntry:
     name: str
     ticker: str
     isin: Optional[str]
-    yahoo_symbol: str
     coupon_rate: float
     maturity_date: date
     ref_price: Optional[float]
@@ -81,17 +80,14 @@ class OatCatalogEntry:
         settlement_date: date,
         face_value: float = 1000.0,
     ) -> BondSpec:
-        """Convert this OAT into a validated BondSpec using French OAT conventions (Annual, ACT/ACT)."""
+        """Convert this OAT into a validated BondSpec (Annual coupons, ACT/ACT ICMA)."""
         return BondSpec(
             name=self.name,
             face_value=face_value,
             coupon_rate=self.coupon_rate,
-            frequency=1,
             settlement_date=settlement_date,
             maturity_date=self.maturity_date,
             clean_price=clean_price,
-            price_mode=PriceInputMode.PERCENT_OF_PAR,
-            day_count_convention=DayCountConvention.ACT_ACT,
         )
 
 
@@ -156,7 +152,6 @@ def load_oat_catalog(path: Path | str = DEFAULT_CATALOG_PATH) -> list[OatCatalog
                 name=name,
                 ticker=ticker,
                 isin=isin,
-                yahoo_symbol=f"{ticker}.PA",
                 coupon_rate=coupon,
                 maturity_date=maturity,
                 ref_price=ref_price,

@@ -6,7 +6,7 @@ import math
 
 import streamlit as st
 
-from core.oat_analyzer import OatSnapshot, snapshots_to_dataframe
+from core.oat_analyzer import CurveFit, OatSnapshot, snapshots_to_dataframe
 from ui.oat_charts import build_ytm_vs_duration_chart
 
 _DEFAULT_MIN_VOL = 6_000
@@ -33,6 +33,16 @@ _VOLUME_SLIDER_STEPS: tuple[int, ...] = (
     500_000,
 )
 
+_TABLE_FORMAT: dict[str, str] = {
+    "Precio Limpio (%)": "{:.2f}%",
+    "Precio Sucio (%)": "{:.2f}%",
+    "YTM (%)": "{:.3f}%",
+    "Duración Mod.": "{:.2f}",
+    "Convexidad": "{:.1f}",
+    "Vol. Medio 5d (€ nom.)": "€{:,.0f}",
+    "Cruces 5d": "{:.0f}",
+}
+
 
 def _build_volume_slider_options(max_vol: float) -> list[int]:
     """Build non-linear EUR volume stops up to the universe maximum (at least €6,000)."""
@@ -49,19 +59,18 @@ def _build_volume_slider_options(max_vol: float) -> list[int]:
 @st.fragment
 def render_ytm_duration_tab(
     snapshots: list[OatSnapshot],
-    curve_fit: tuple[tuple[float, ...] | None, float | None, float | None] | None = None,
+    curve_fit: CurveFit,
 ) -> None:
     """Render the YTM vs. Modified Duration map and interactive DEGIRO OAT table."""
-    valid_all = [s for s in snapshots if s.analysis is not None]
+    valid_all = [s for s in snapshots if s.metrics is not None]
     if not valid_all:
         st.warning("No hay cotizaciones disponibles para calcular el universo OAT.")
         return
 
-    max_dur = max(s.analysis.metrics.modified_duration for s in valid_all)
-    max_dur_ceil = float(int(max_dur) + 1)
+    max_dur_ceil = float(int(max(s.metrics.modified_duration for s in valid_all)) + 1)
     default_max_dur = min(12.0, max_dur_ceil)
 
-    max_vol = max((s.quote.primary_volume or 0.0) for s in valid_all)
+    max_vol = max((s.quote.avg_volume_5d or 0.0) for s in valid_all)
     vol_options = _build_volume_slider_options(max_vol)
 
     if "oat_filter_min_vol" not in st.session_state:
@@ -90,17 +99,12 @@ def render_ytm_duration_tab(
                 key="oat_filter_duration",
             )
 
-    filtered: list[OatSnapshot] = []
-    for s in valid_all:
-        vol_5d = s.quote.primary_volume or 0.0
-        if min_vol_5d > 0 and vol_5d < float(min_vol_5d):
-            continue
-
-        d_mod = s.analysis.metrics.modified_duration
-        if not (dur_range[0] <= d_mod <= dur_range[1]):
-            continue
-
-        filtered.append(s)
+    filtered = [
+        s
+        for s in valid_all
+        if (min_vol_5d == 0 or (s.quote.avg_volume_5d or 0.0) >= float(min_vol_5d))
+        and dur_range[0] <= s.metrics.modified_duration <= dur_range[1]
+    ]
 
     if not filtered:
         st.info("Ningún OAT cumple los filtros actuales. Amplía el rango de duración o reduce la liquidez mínima.")
@@ -122,20 +126,14 @@ def render_ytm_duration_tab(
     st.plotly_chart(
         build_ytm_vs_duration_chart(
             filtered,
-            show_curve=True,
-            show_labels=True,
-            curve_reference=valid_all,
             curve_fit=curve_fit,
+            universe_size=len(valid_all),
         ),
         width="stretch",
         config={"modeBarButtonsToRemove": ["zoom2d", "pan2d"]},
     )
 
-    poly_deg = (
-        len(curve_fit[0]) - 1
-        if (curve_fit is not None and curve_fit[0])
-        else (3 if len(valid_all) >= 7 else 2)
-    )
+    poly_deg = (len(curve_fit[0]) - 1) if curve_fit[0] else (3 if len(valid_all) >= 7 else 2)
     st.caption(
         f"**Curva discontinua:** ajuste polinómico de grado {poly_deg} sobre todo el universo de "
         f"**{len(valid_all)} OATs** (no varía con los filtros) · "
@@ -148,42 +146,16 @@ def render_ytm_duration_tab(
 
     st.markdown(f"#### Tabla Comparativa de OATs Filtrados ({len(filtered)} emisiones)")
 
-    df = snapshots_to_dataframe(filtered)
-    display_cols = [
-        "Emisión",
-        "Ticker",
-        "Precio Limpio (%)",
-        "Precio Sucio (%)",
-        "YTM (%)",
-        "Duración Mod.",
-        "Convexidad",
-        "Vol. Medio 5d (€ nom.)",
-        "Sesiones 5d",
-        "Cruces 5d",
-    ]
-
-    view_df = df[display_cols].sort_values(by="Duración Mod.", ascending=True)
-
-    fmt: dict[str, str] = {
-        "Precio Limpio (%)": "{:.2f}%",
-        "Precio Sucio (%)": "{:.2f}%",
-        "YTM (%)": "{:.3f}%",
-        "Duración Mod.": "{:.2f}",
-        "Convexidad": "{:.1f}",
-        "Vol. Medio 5d (€ nom.)": "€{:,.0f}",
-        "Cruces 5d": "{:.0f}",
-    }
-
+    view_df = snapshots_to_dataframe(filtered).sort_values(by="Duración Mod.", ascending=True)
     st.dataframe(
-        view_df.style.format(fmt, na_rep="—"),
+        view_df.style.format(_TABLE_FORMAT, na_rep="—"),
         width="stretch",
         hide_index=True,
     )
 
-    csv_bytes = view_df.to_csv(index=False).encode("utf-8")
     st.download_button(
         label="⬇️ Descargar tabla completa de OATs (CSV)",
-        data=csv_bytes,
+        data=view_df.to_csv(index=False).encode("utf-8"),
         file_name="oats_degiro_euronext.csv",
         mime="text/csv",
     )
