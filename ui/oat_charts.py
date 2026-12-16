@@ -29,24 +29,12 @@ def _volume_marker_size(volume: float | int | None) -> float:
 def _hover_text(s: OatSnapshot) -> str:
     e = s.entry
     m = s.metrics
-    q = s.quote
-    lines = [
-        f"<b>{e.name}</b> ({e.ticker})",
-        f"YTM Anual: <b>{m.ytm_annual_pct:.3f}%</b>",
-        f"Duración Modificada: <b>{m.modified_duration:.2f}</b> (Plazo: {m.years_to_maturity:.1f}a)",
-        f"Precio Limpio: {m.clean_price_pct:.2f}% · Sucio: {m.dirty_price_pct:.2f}%",
-        f"Convexidad: {m.convexity:.1f}",
-    ]
-    if s.curve_spread_bps is not None:
-        lines.append(f"Spread vs. Curva: <b>{s.curve_spread_bps:+.1f} bps</b>")
-    vol_str = f"€{q.avg_volume_5d:,.0f}/d" if q.avg_volume_5d is not None else "—"
-    ses_str = (
-        f" ({q.active_sessions_5d}/{q.sessions_5d_count} ses.)"
-        if q.active_sessions_5d is not None and q.sessions_5d_count
-        else ""
+    return (
+        f"<b>{e.name}</b> ({e.ticker})<br>"
+        f"YTM Anual: <b>{m.ytm_annual_pct:.3f}%</b><br>"
+        f"Duración Modificada: <b>{m.modified_duration:.2f}</b><br>"
+        f"Convexidad: {m.convexity:.1f}"
     )
-    lines.append(f"Liquidez: <b>{q.liquidity_tier}</b> · Vol. 5d: {vol_str}{ses_str}")
-    return "<br>".join(lines)
 
 
 def _build_label_annotations(valid: list[OatSnapshot]) -> list[dict]:
