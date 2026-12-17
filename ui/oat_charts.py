@@ -16,7 +16,7 @@ LIQUIDITY_COLORS: dict[str, str] = {
     "Sin datos": "#94A3B8", # Slate
 }
 
-_LIQUIDITY_ORDER: tuple[str, ...] = ("Alta", "Media", "Baja", "Sin datos")
+LIQUIDITY_ORDER: tuple[str, ...] = ("Alta", "Media", "Baja", "Sin datos")
 
 
 def _volume_marker_size(volume: float | int | None) -> float:
@@ -145,7 +145,7 @@ def build_ytm_vs_duration_chart(
     for s in valid:
         grouped.setdefault(s.quote.liquidity_tier, []).append(s)
 
-    for tier in _LIQUIDITY_ORDER:
+    for tier in LIQUIDITY_ORDER:
         items = grouped.get(tier)
         if not items:
             continue
@@ -173,9 +173,9 @@ def build_ytm_vs_duration_chart(
         hovermode="closest",
         dragmode=False,
         annotations=_build_label_annotations(valid) if show_labels else [],
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
-        margin=dict(l=20, r=20, t=55, b=35),
-        height=540,
+        showlegend=False,
+        margin=dict(l=20, r=20, t=18, b=35),
+        height=520,
     )
     fig.update_xaxes(showgrid=True, gridcolor="rgba(148, 163, 184, 0.25)", zeroline=False)
     fig.update_yaxes(

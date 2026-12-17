@@ -7,7 +7,7 @@ import math
 import streamlit as st
 
 from core.oat_analyzer import CurveFit, OatSnapshot, snapshots_to_dataframe
-from ui.oat_charts import build_ytm_vs_duration_chart
+from ui.oat_charts import LIQUIDITY_COLORS, LIQUIDITY_ORDER, build_ytm_vs_duration_chart
 
 _DEFAULT_MIN_VOL = 6_000
 _VOLUME_SLIDER_STEPS: tuple[int, ...] = (
@@ -123,6 +123,44 @@ def render_ytm_duration_tab(
             "Su último precio de cierre y su YTM calculada pueden estar desfasados respecto a la curva actual."
         )
 
+    poly_deg = (len(curve_fit[0]) - 1) if curve_fit[0] else (3 if len(valid_all) >= 7 else 2)
+    chart_help = (
+        f"**Curva discontinua:** ajuste polinómico de grado {poly_deg} sobre todo el universo "
+        f"de **{len(valid_all)} OATs** (no varía con los filtros).\n\n"
+        "**Liquidez (Euronext París, últimas 5 sesiones):**\n"
+        "- 🟢 **Alta:** ≥ €10,000/día y ≥ 3/5 sesiones activas\n"
+        "- 🟠 **Media:** ≥ €2,000/día y ≥ 1/5 sesiones activas\n"
+        "- 🔴 **Baja:** < €2,000/día\n\n"
+        "**Tamaño de burbuja:** proporcional al volumen medio diario 5d."
+    )
+
+    present_tiers = {s.quote.liquidity_tier for s in filtered}
+    legend_items: list[str] = []
+    if curve_fit[0]:
+        legend_items.append(
+            "<span style='display:inline-flex;align-items:center;gap:6px;margin-right:16px;'>"
+            "<span style='display:inline-block;width:22px;border-top:2px dashed rgba(148,163,184,0.85);'></span>"
+            "Curva OAT</span>"
+        )
+    for tier in LIQUIDITY_ORDER:
+        if tier not in present_tiers:
+            continue
+        color = LIQUIDITY_COLORS.get(tier, "#2563EB")
+        legend_items.append(
+            "<span style='display:inline-flex;align-items:center;gap:6px;margin-right:16px;'>"
+            f"<span style='display:inline-block;width:11px;height:11px;border-radius:50%;"
+            f"background:{color};border:1.5px solid #FFFFFF;'></span>"
+            f"Liquidez {tier}</span>"
+        )
+
+    st.markdown(
+        f"<div style='display:inline-flex;align-items:center;flex-wrap:wrap;font-size:0.86rem;padding-left:20px;'>"
+        f"{''.join(legend_items)}</div>",
+        unsafe_allow_html=True,
+        help=chart_help,
+        width="content",
+    )
+
     st.plotly_chart(
         build_ytm_vs_duration_chart(
             filtered,
@@ -131,17 +169,6 @@ def render_ytm_duration_tab(
         ),
         width="stretch",
         config={"modeBarButtonsToRemove": ["zoom2d", "pan2d"]},
-    )
-
-    poly_deg = (len(curve_fit[0]) - 1) if curve_fit[0] else (3 if len(valid_all) >= 7 else 2)
-    st.caption(
-        f"**Curva discontinua:** ajuste polinómico de grado {poly_deg} sobre todo el universo de "
-        f"**{len(valid_all)} OATs** (no varía con los filtros) · "
-        "**Liquidez (Euronext París, 5 sesiones):** "
-        "🟢 Alta (≥ €10,000/d y ≥ 3/5 ses.) · "
-        "🟠 Media (≥ €2,000/d y ≥ 1/5 ses.) · "
-        "🔴 Baja (< €2,000/d) · "
-        "Tamaño de burbuja = volumen medio diario 5d."
     )
 
     st.markdown(f"#### Tabla Comparativa de OATs Filtrados ({len(filtered)} emisiones)")
