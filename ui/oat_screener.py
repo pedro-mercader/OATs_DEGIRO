@@ -168,7 +168,16 @@ def render_ytm_duration_tab(
             universe_size=len(valid_all),
         ),
         width="stretch",
-        config={"modeBarButtonsToRemove": ["zoom2d", "pan2d"]},
+        config={
+            "modeBarButtonsToRemove": [
+                "zoom2d",
+                "pan2d",
+                "zoomIn2d",
+                "zoomOut2d",
+                "autoScale2d",
+                "resetScale2d",
+            ]
+        },
     )
 
     st.markdown(f"#### Tabla Comparativa de OATs Filtrados ({len(filtered)} emisiones)")
