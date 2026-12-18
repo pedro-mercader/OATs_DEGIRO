@@ -46,121 +46,10 @@ def _hover_text(s: OatSnapshot) -> str:
     )
 
 
-def _build_label_annotations(
-    valid: list[OatSnapshot],
-    max_volume: float,
-) -> list[dict]:
-    """Place callout labels away from the curve, markers, and plot edges without overlaps."""
-    if not valid:
-        return []
-
-    ordered = sorted(valid, key=lambda s: s.metrics.modified_duration)
-    xs = [s.metrics.modified_duration for s in ordered]
-    ys = [s.metrics.ytm_annual_pct for s in ordered]
-    x_min, x_max = min(xs), max(xs)
-    y_min, y_max = min(ys), max(ys)
-    x_span = (x_max - x_min) or 1.0
-    y_span = (y_max - y_min) or 1.0
-
-    plot_w, plot_h = 920.0, 420.0
-    box_h = 18.0
-    markers: list[tuple[float, float, float]] = [
-        (
-            ((s.metrics.modified_duration - x_min) / x_span) * plot_w,
-            ((y_max - s.metrics.ytm_annual_pct) / y_span) * plot_h,
-            _volume_marker_size(s.quote.avg_volume_5d, max_volume=max_volume) / 2.0,
-        )
-        for s in ordered
-    ]
-
-    placed: list[tuple[float, float, float]] = []  # (cx, cy, half_w)
-    annotations: list[dict] = []
-
-    for idx, s in enumerate(ordered):
-        x = s.metrics.modified_duration
-        y = s.metrics.ytm_annual_pct
-        px_x, px_y, radius = markers[idx]
-        half_w = max(31.0, (len(s.entry.short_label) * 6.4 + 8.0) / 2.0)
-        half_h = box_h / 2.0
-        base_dist = int(round(radius + 20))
-        direction = 1 if (s.curve_spread_bps is not None and s.curve_spread_bps < 0.0) else -1
-
-        candidates: tuple[tuple[int, int], ...] = (
-            (0, direction * base_dist),
-            (0, -direction * base_dist),
-            (0, direction * (base_dist + 22)),
-            (-34, direction * (base_dist + 10)),
-            (34, direction * (base_dist + 10)),
-            (0, -direction * (base_dist + 22)),
-            (-38, -direction * (base_dist + 10)),
-            (38, -direction * (base_dist + 10)),
-            (int(round(radius + half_w + 12)), 0),
-            (-int(round(radius + half_w + 12)), 0),
-        )
-
-        chosen_ax, chosen_ay = candidates[0]
-        best_score: tuple[float, int, float] | None = None
-
-        for cand_ax, cand_ay in candidates:
-            cx, cy = px_x + cand_ax, px_y + cand_ay
-            overflow = (
-                max(0.0, half_w - cx)
-                + max(0.0, (cx + half_w) - plot_w)
-                + max(0.0, half_h - cy)
-                + max(0.0, (cy + half_h) - plot_h)
-            )
-            label_hits = sum(
-                1
-                for ox, oy, o_hw in placed
-                if abs(cx - ox) < (half_w + o_hw) and abs(cy - oy) < box_h
-            )
-            marker_hits = sum(
-                1
-                for j, (mx, my, mr) in enumerate(markers)
-                if j != idx
-                and abs(cx - mx) < (half_w + mr + 2.0)
-                and abs(cy - my) < (half_h + mr + 2.0)
-            )
-            hits = label_hits + marker_hits
-            if overflow == 0.0 and hits == 0:
-                chosen_ax, chosen_ay = cand_ax, cand_ay
-                break
-
-            min_dist = (
-                min(math.hypot(cx - ox, cy - oy) for ox, oy, _ in placed)
-                if placed
-                else 1e6
-            )
-            score = (overflow, hits, -min_dist)
-            if best_score is None or score < best_score:
-                best_score = score
-                chosen_ax, chosen_ay = cand_ax, cand_ay
-
-        placed.append((px_x + chosen_ax, px_y + chosen_ay, half_w))
-        annotations.append(
-            dict(
-                x=x,
-                y=y,
-                text=s.entry.short_label,
-                showarrow=True,
-                arrowhead=0,
-                arrowwidth=1,
-                arrowcolor="rgba(148, 163, 184, 0.55)",
-                ax=chosen_ax,
-                ay=chosen_ay,
-                standoff=int(round(radius + 2)),
-                font=dict(size=10.5),
-            )
-        )
-
-    return annotations
-
-
 def build_ytm_vs_duration_chart(
     snapshots: Iterable[OatSnapshot],
     curve_fit: CurveFit,
     universe_size: int,
-    show_labels: bool = True,
     max_volume: float | None = None,
 ) -> go.Figure:
     """Plot YTM (%) vs. Modified Duration colored by liquidity with bubble size = 5d avg volume."""
@@ -230,9 +119,8 @@ def build_ytm_vs_duration_chart(
         yaxis_title="YTM (%)",
         hovermode="closest",
         dragmode=False,
-        annotations=_build_label_annotations(valid, max_volume=resolved_max_vol) if show_labels else [],
         showlegend=False,
-        margin=dict(l=24, r=36, t=28, b=38),
+        margin=dict(l=20, r=20, t=18, b=35),
         height=520,
     )
     fig.update_xaxes(

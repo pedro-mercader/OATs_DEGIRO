@@ -20,7 +20,7 @@ from core.market_data import (
     euronext_cache_ttl_seconds,
     fetch_euronext_oat_quotes,
 )
-from ui.oat_charts import _build_label_annotations, _volume_marker_size
+from ui.oat_charts import _volume_marker_size, build_ytm_vs_duration_chart
 from core.oat_analyzer import (
     analyze_oat_universe,
     evaluate_curve_from_coeffs,
@@ -254,7 +254,7 @@ def test_curve_fit_ignores_stale_outlier_when_enough_fresh_live_oats() -> None:
     assert fit_with_outlier[0] == pytest.approx(fit_changed[0])
 
 
-def test_chart_bubble_scaling_and_label_placement() -> None:
+def test_chart_bubble_scaling_and_clean_layout() -> None:
     assert _volume_marker_size(0, max_volume=100_000.0) == pytest.approx(10.0)
     assert _volume_marker_size(1_000, max_volume=100_000.0) == pytest.approx(10.0)
     assert _volume_marker_size(10_000, max_volume=100_000.0) == pytest.approx(20.0)
@@ -262,6 +262,7 @@ def test_chart_bubble_scaling_and_label_placement() -> None:
 
     catalog = load_oat_catalog()
     quotes = {e.ticker: _fallback_reference_quote(e) for e in catalog}
-    snaps, _ = analyze_oat_universe(catalog, quotes, date(2026, 12, 22))
-    anns = _build_label_annotations(snaps, max_volume=100_000.0)
-    assert len(anns) == 24
+    snaps, curve_fit = analyze_oat_universe(catalog, quotes, date(2026, 12, 22))
+    fig = build_ytm_vs_duration_chart(snaps, curve_fit=curve_fit, universe_size=len(snaps))
+    assert len(fig.layout.annotations) == 0
+    assert len(fig.data) >= 2
