@@ -14,8 +14,7 @@ bonds/
 │   ├── market_data.py                     # Cliente Euronext París (cotización + CSV 5d)
 │   ├── oat_analyzer.py                    # Analítica del universo OAT y ajuste de curva
 │   ├── bond_engine.py                     # Motor matemático (YTM, duración, convexidad)
-│   ├── day_count.py                       # Convenciones de conteo de días (ACT/ACT, 30/360, ACT/365)
-│   └── models.py                          # Modelos Pydantic v2 y dataclasses
+│   └── models.py                          # Dataclasses de dominio (BondSpec, BondMetrics)
 ├── ui/
 │   ├── oat_charts.py                      # Gráfico interactivo YTM vs. Duración Modificada
 │   └── oat_screener.py                    # Filtros (deslizadores) y tabla CSV

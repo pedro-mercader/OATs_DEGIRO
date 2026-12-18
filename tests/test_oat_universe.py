@@ -17,7 +17,10 @@ from core.market_data import (
     business_days_since_date,
     classify_liquidity,
     classify_price_freshness,
+    euronext_cache_ttl_seconds,
+    fetch_euronext_oat_quotes,
 )
+from ui.oat_charts import _build_label_annotations, _volume_marker_size
 from core.oat_analyzer import (
     analyze_oat_universe,
     evaluate_curve_from_coeffs,
@@ -164,3 +167,101 @@ def test_merge_euronext_5d_prefers_live_close_over_offline_reference() -> None:
     assert merged.market_time is not None
     assert merged.market_time.date() == date(2026, 12, 15)
     assert merged.liquidity_tier == "Alta"
+
+
+def test_parse_euronext_csv_handles_quoted_header_blank_row_and_dash_close() -> None:
+    sample_csv = (
+        '"Date";Open;High;Low;Last;Close;"Number of Shares";"Number of Trades";Turnover\n'
+        "\n"
+        "12/12/2026;-;-;-;-;-;0;0;0\n"
+        "11/12/2026;97.20;97.45;97.20;97.40;-;1200;2;1168\n"
+        "10/12/2026;97.00;97.10;96.90;97.05;97.05;3000;3;2910\n"
+    )
+    hist = _parse_euronext_history_csv(sample_csv, window_sessions=5)
+    assert hist is not None
+    assert hist.latest_row_date == date(2026, 12, 12)
+    assert hist.last_close == pytest.approx(97.40)
+    assert hist.last_active_trade_date == date(2026, 12, 11)
+    assert hist.active_sessions_5d == 2
+
+
+def test_euronext_cache_ttl_is_market_aware() -> None:
+    # Friday 14:00 UTC -> 15:00 CET (trading hours)
+    assert euronext_cache_ttl_seconds(datetime(2026, 12, 18, 14, 0, tzinfo=timezone.utc)) == 300
+    # Friday 22:00 UTC -> 23:00 CET (overnight)
+    assert euronext_cache_ttl_seconds(datetime(2026, 12, 18, 22, 0, tzinfo=timezone.utc)) == 3600
+    # Sunday 12:00 UTC (weekend)
+    assert euronext_cache_ttl_seconds(datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)) == 3600
+
+
+def test_fetch_euronext_quotes_preserves_previous_live_quote_on_error(monkeypatch) -> None:
+    catalog = load_oat_catalog()[:2]
+    prev_live = MarketQuote(
+        ticker=catalog[0].ticker,
+        clean_price=99.12,
+        avg_volume_5d=15_000.0,
+        avg_turnover_5d=14_800.0,
+        trades_5d=10,
+        active_sessions_5d=4,
+        sessions_5d_count=5,
+        last_active_trade_date=date(2026, 12, 18),
+        market_time=datetime(2026, 12, 18, tzinfo=timezone.utc),
+        stale_business_days=0,
+        price_freshness="Actualizado",
+        liquidity_tier="Alta",
+        source=SOURCE_EURONEXT_LIVE,
+        is_live=True,
+    )
+    monkeypatch.setattr("core.market_data._fetch_euronext_5d_batch", lambda entries, timeout: {})
+
+    quotes = fetch_euronext_oat_quotes(catalog, previous_quotes={catalog[0].ticker: prev_live})
+    assert quotes[catalog[0].ticker] == prev_live
+    assert quotes[catalog[1].ticker].is_live is False
+
+
+def test_curve_fit_ignores_stale_outlier_when_enough_fresh_live_oats() -> None:
+    catalog = load_oat_catalog()
+    settlement = date(2026, 12, 22)
+
+    clean_quotes: dict[str, MarketQuote] = {}
+    for idx, entry in enumerate(catalog):
+        is_stale_outlier = idx == 5
+        clean_quotes[entry.ticker] = MarketQuote(
+            ticker=entry.ticker,
+            clean_price=60.0 if is_stale_outlier else entry.ref_price,
+            avg_volume_5d=0.0 if is_stale_outlier else 20_000.0,
+            avg_turnover_5d=0.0 if is_stale_outlier else 19_000.0,
+            trades_5d=0 if is_stale_outlier else 8,
+            active_sessions_5d=0 if is_stale_outlier else 5,
+            sessions_5d_count=5,
+            last_active_trade_date=date(2026, 12, 1) if is_stale_outlier else date(2026, 12, 18),
+            market_time=datetime(2026, 12, 18, tzinfo=timezone.utc),
+            stale_business_days=10 if is_stale_outlier else 0,
+            price_freshness="Desfasado (10d)" if is_stale_outlier else "Actualizado",
+            liquidity_tier="Baja" if is_stale_outlier else "Alta",
+            source=SOURCE_EURONEXT_LIVE,
+            is_live=True,
+        )
+
+    snaps_with_outlier, fit_with_outlier = analyze_oat_universe(catalog, clean_quotes, settlement)
+    # Changing the stale bond's price must not alter the curve fitted on fresh live bonds
+    clean_quotes[catalog[5].ticker] = MarketQuote(
+        **{**clean_quotes[catalog[5].ticker].__dict__, "clean_price": 80.0}
+    )
+    _, fit_changed = analyze_oat_universe(catalog, clean_quotes, settlement)
+
+    assert len(snaps_with_outlier) == 24
+    assert fit_with_outlier[0] == pytest.approx(fit_changed[0])
+
+
+def test_chart_bubble_scaling_and_label_placement() -> None:
+    assert _volume_marker_size(0, max_volume=100_000.0) == pytest.approx(10.0)
+    assert _volume_marker_size(1_000, max_volume=100_000.0) == pytest.approx(10.0)
+    assert _volume_marker_size(10_000, max_volume=100_000.0) == pytest.approx(20.0)
+    assert _volume_marker_size(100_000, max_volume=100_000.0) == pytest.approx(30.0)
+
+    catalog = load_oat_catalog()
+    quotes = {e.ticker: _fallback_reference_quote(e) for e in catalog}
+    snaps, _ = analyze_oat_universe(catalog, quotes, date(2026, 12, 22))
+    anns = _build_label_annotations(snaps, max_volume=100_000.0)
+    assert len(anns) == 24

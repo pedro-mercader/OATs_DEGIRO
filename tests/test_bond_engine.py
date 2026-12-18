@@ -129,3 +129,11 @@ def test_validation_errors() -> None:
             maturity_date=date(2030, 5, 15),
             clean_price=0.0,
         )
+
+    for bad_val in (float("nan"), float("inf"), float("-inf")):
+        with pytest.raises(ValueError):
+            BondSpec(
+                settlement_date=date(2026, 5, 15),
+                maturity_date=date(2030, 5, 15),
+                clean_price=bad_val,
+            )

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date
+import math
 
 
 @dataclass(frozen=True)
@@ -18,12 +19,12 @@ class BondSpec:
     name: str = "OAT"
 
     def __post_init__(self) -> None:
-        if self.face_value <= 0.0:
-            raise ValueError("face_value must be strictly positive.")
-        if self.clean_price <= 0.0:
-            raise ValueError("clean_price must be strictly positive.")
-        if not (0.0 <= self.coupon_rate <= 100.0):
-            raise ValueError("coupon_rate must be between 0 and 100.")
+        if not math.isfinite(self.face_value) or self.face_value <= 0.0:
+            raise ValueError("face_value must be finite and strictly positive.")
+        if not math.isfinite(self.clean_price) or self.clean_price <= 0.0:
+            raise ValueError("clean_price must be finite and strictly positive.")
+        if not math.isfinite(self.coupon_rate) or not (0.0 <= self.coupon_rate <= 100.0):
+            raise ValueError("coupon_rate must be finite and between 0 and 100.")
         if self.maturity_date <= self.settlement_date:
             raise ValueError(
                 f"maturity_date ({self.maturity_date}) must be strictly after "
@@ -34,11 +35,6 @@ class BondSpec:
     def coupon_rate_decimal(self) -> float:
         """Annual coupon rate in decimal form (e.g. 4.25 -> 0.0425)."""
         return self.coupon_rate / 100.0
-
-    @property
-    def clean_price_currency(self) -> float:
-        """Clean price in currency units."""
-        return self.face_value * (self.clean_price / 100.0)
 
 
 @dataclass(frozen=True)

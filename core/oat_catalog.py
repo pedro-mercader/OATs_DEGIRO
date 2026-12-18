@@ -4,11 +4,24 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
 from core.models import BondSpec
+
+try:
+    from zoneinfo import ZoneInfo
+
+    PARIS_TZ = ZoneInfo("Europe/Paris")
+except Exception:  # pragma: no cover - fallback when tzdata is absent
+    PARIS_TZ = timezone(timedelta(hours=1))
+
+
+def paris_today(now: Optional[datetime] = None) -> date:
+    """Return the current calendar date in Europe/Paris time."""
+    ref = now.astimezone(PARIS_TZ) if now is not None else datetime.now(tz=PARIS_TZ)
+    return ref.date()
 
 DEFAULT_CATALOG_PATH = Path(__file__).resolve().parent.parent / "listado_de_oat_disponibles_en_degiro.md"
 
@@ -93,7 +106,7 @@ class OatCatalogEntry:
 
 def default_euronext_settlement_date(today: Optional[date] = None) -> date:
     """Compute standard T+2 business-day settlement date for Euronext Paris OATs."""
-    d = today or date.today()
+    d = today or paris_today()
     business_days = 0
     while business_days < 2:
         d += timedelta(days=1)

@@ -9,22 +9,25 @@ prices in `listado_de_oat_disponibles_en_degiro.md`.
 from __future__ import annotations
 
 import csv
+import logging
+import math
+import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, replace
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 from typing import Iterable, Optional
 
 import requests
 from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
-from core.oat_catalog import OatCatalogEntry
+from core.oat_catalog import PARIS_TZ, OatCatalogEntry, paris_today
 
-try:
-    from zoneinfo import ZoneInfo
+logger = logging.getLogger(__name__)
+_PARIS_TZ = PARIS_TZ
+_SESSION_LOCAL = threading.local()
 
-    _PARIS_TZ = ZoneInfo("Europe/Paris")
-except Exception:  # pragma: no cover - fallback when tzdata is absent
-    _PARIS_TZ = timezone(timedelta(hours=1))
+_DEFAULT_TIMEOUT: tuple[float, float] = (3.0, 7.0)
 
 _USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -145,6 +148,35 @@ def classify_liquidity(
     return "Baja"
 
 
+def euronext_cache_ttl_seconds(now: Optional[datetime] = None) -> int:
+    """Return a market-aware cache TTL (seconds) for Euronext Paris EOD quotes."""
+    now_paris = (now or datetime.now(tz=_PARIS_TZ)).astimezone(_PARIS_TZ)
+    if now_paris.weekday() >= 5:
+        return 3600
+    minutes = now_paris.hour * 60 + now_paris.minute
+    if 8 * 60 + 30 <= minutes <= 19 * 60:
+        return 300
+    return 3600
+
+
+def _get_thread_session() -> requests.Session:
+    """Return a thread-local requests.Session with pooled keep-alive sockets and retries."""
+    sess: Optional[requests.Session] = getattr(_SESSION_LOCAL, "session", None)
+    if sess is None:
+        sess = requests.Session()
+        retry = Retry(
+            total=1,
+            backoff_factor=0.3,
+            status_forcelist=(429, 500, 502, 503, 504),
+            allowed_methods=frozenset({"GET"}),
+        )
+        adapter = HTTPAdapter(pool_connections=4, pool_maxsize=4, max_retries=retry)
+        sess.mount("https://", adapter)
+        sess.headers.update({"User-Agent": _USER_AGENT, "X-Requested-With": "XMLHttpRequest"})
+        _SESSION_LOCAL.session = sess
+    return sess
+
+
 def _to_float(val: object) -> Optional[float]:
     if val is None:
         return None
@@ -153,7 +185,7 @@ def _to_float(val: object) -> Optional[float]:
         if not cleaned or cleaned == "-":
             return None
         f = float(cleaned)
-        return f if f == f else None  # reject NaN
+        return f if math.isfinite(f) else None
     except (TypeError, ValueError):
         return None
 
@@ -183,7 +215,10 @@ def _parse_row_date(raw: Optional[str]) -> Optional[date]:
 def _parse_euronext_history_csv(csv_text: str, window_sessions: int = 5) -> Optional[EuronextHistory5D]:
     """Parse Euronext Paris `getFullDownloadAjax` CSV into a 5-session liquidity summary."""
     lines = csv_text.lstrip("\ufeff").splitlines()
-    header_idx = next((i for i, line in enumerate(lines) if line.startswith("Date;")), None)
+    header_idx = next(
+        (i for i, line in enumerate(lines) if ";" in line and line.lstrip('"').startswith("Date")),
+        None,
+    )
     if header_idx is None:
         return None
 
@@ -212,19 +247,25 @@ def _parse_euronext_history_csv(csv_text: str, window_sessions: int = 5) -> Opti
     active = 0
     n = 0
 
-    for row_num, row in enumerate(reader):
+    for row in reader:
         if not row or len(row) <= i_shares:
             continue
 
-        if row_num == 0:
-            latest_row_date = _parse_row_date(row[i_date])
+        row_date = _parse_row_date(row[i_date])
+        if latest_row_date is None and row_date is not None:
+            latest_row_date = row_date
+
+        if last_close is None:
             close_raw = row[i_close] if (i_close is not None and len(row) > i_close) else None
             last_raw = row[i_last] if (i_last is not None and len(row) > i_last) else None
-            last_close = _to_float(close_raw or last_raw)
+            c_val = _to_float(close_raw)
+            row_price = c_val if (c_val is not None and c_val > 0.0) else _to_float(last_raw)
+            if row_price is not None and row_price > 0.0:
+                last_close = row_price
 
         vol = _to_float(row[i_shares]) or 0.0
         if last_active_date is None and vol > 0.0:
-            last_active_date = _parse_row_date(row[i_date])
+            last_active_date = row_date
 
         if n < window_sessions:
             vol_sum += vol
@@ -235,7 +276,7 @@ def _parse_euronext_history_csv(csv_text: str, window_sessions: int = 5) -> Opti
             if vol > 0.0:
                 active += 1
             n += 1
-        elif last_active_date is not None:
+        elif last_active_date is not None and last_close is not None:
             break
 
     if n == 0:
@@ -254,15 +295,15 @@ def _parse_euronext_history_csv(csv_text: str, window_sessions: int = 5) -> Opti
 
 
 def _fetch_euronext_history_single(
-    session: requests.Session,
     isin: str,
     start_iso: str,
     end_iso: str,
     window_sessions: int = 5,
-    timeout: float = 10.0,
+    timeout: float | tuple[float, float] = _DEFAULT_TIMEOUT,
 ) -> Optional[EuronextHistory5D]:
     """Download recent Euronext Paris official historical CSV for a single ISIN."""
     try:
+        session = _get_thread_session()
         resp = session.get(
             f"https://live.euronext.com/en/ajax/AwlHistoricalPrice/getFullDownloadAjax/{isin}-XPAR",
             params={
@@ -275,55 +316,52 @@ def _fetch_euronext_history_single(
             },
             timeout=timeout,
         )
-        if resp.status_code != 200 or not resp.text:
+        if resp.status_code != 200 or not resp.content:
+            logger.warning("Euronext CSV fetch failed for %s: HTTP %s", isin, resp.status_code)
             return None
-        return _parse_euronext_history_csv(resp.text, window_sessions=window_sessions)
-    except Exception:
+        csv_text = resp.content.decode("utf-8-sig", errors="replace")
+        return _parse_euronext_history_csv(csv_text, window_sessions=window_sessions)
+    except Exception as exc:
+        logger.warning("Euronext CSV fetch error for %s: %s", isin, exc)
         return None
 
 
 def _fetch_euronext_5d_batch(
     entries: list[OatCatalogEntry],
-    timeout: float = 10.0,
+    timeout: float | tuple[float, float] = _DEFAULT_TIMEOUT,
 ) -> dict[str, EuronextHistory5D]:
-    """Fetch 5-session Euronext Paris historical summaries in parallel with pooled TLS sockets."""
+    """Fetch 5-session Euronext Paris historical summaries in parallel with thread-local sessions."""
     with_isin = [e for e in entries if e.isin]
     if not with_isin:
         return {}
 
-    workers = min(12, len(with_isin))
-    end_d = date.today()
+    workers = min(8, len(with_isin))
+    end_d = paris_today()
     start_iso = (end_d - timedelta(days=30)).isoformat()
     end_iso = end_d.isoformat()
 
     results: dict[str, EuronextHistory5D] = {}
-    with requests.Session() as session:
-        adapter = HTTPAdapter(pool_connections=workers, pool_maxsize=workers)
-        session.mount("https://", adapter)
-        session.headers.update({"User-Agent": _USER_AGENT, "X-Requested-With": "XMLHttpRequest"})
-
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            futures = {
-                pool.submit(
-                    _fetch_euronext_history_single,
-                    session,
-                    e.isin,
-                    start_iso,
-                    end_iso,
-                    5,
-                    timeout,
-                ): e
-                for e in with_isin
-                if e.isin
-            }
-            for fut in as_completed(futures):
-                entry = futures[fut]
-                try:
-                    hist = fut.result()
-                    if hist is not None:
-                        results[entry.ticker] = hist
-                except Exception:
-                    pass
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = {
+            pool.submit(
+                _fetch_euronext_history_single,
+                e.isin,
+                start_iso,
+                end_iso,
+                5,
+                timeout,
+            ): e
+            for e in with_isin
+            if e.isin
+        }
+        for fut in as_completed(futures):
+            entry = futures[fut]
+            try:
+                hist = fut.result()
+                if hist is not None:
+                    results[entry.ticker] = hist
+            except Exception as exc:
+                logger.warning("Unexpected worker error for %s: %s", entry.ticker, exc)
     return results
 
 
@@ -400,9 +438,10 @@ def _fallback_reference_quote(entry: OatCatalogEntry) -> MarketQuote:
 
 def fetch_euronext_oat_quotes(
     entries: Iterable[OatCatalogEntry],
-    timeout: float = 10.0,
+    timeout: float | tuple[float, float] = _DEFAULT_TIMEOUT,
+    previous_quotes: Optional[dict[str, MarketQuote]] = None,
 ) -> dict[str, MarketQuote]:
-    """Fetch official Euronext Paris 5-session CSVs concurrently with offline MD fallback."""
+    """Fetch official Euronext Paris 5-session CSVs concurrently with stale-on-error & MD fallback."""
     entry_list = list(entries)
     hist_map = _fetch_euronext_5d_batch(entry_list, timeout=timeout)
 
@@ -410,6 +449,11 @@ def fetch_euronext_oat_quotes(
     for entry in entry_list:
         base_quote = _fallback_reference_quote(entry)
         hist = hist_map.get(entry.ticker)
-        quotes[entry.ticker] = _merge_euronext_5d(base_quote, hist) if hist is not None else base_quote
+        if hist is not None:
+            quotes[entry.ticker] = _merge_euronext_5d(base_quote, hist)
+        elif previous_quotes and (prev := previous_quotes.get(entry.ticker)) and prev.is_live:
+            quotes[entry.ticker] = prev
+        else:
+            quotes[entry.ticker] = base_quote
 
     return quotes
